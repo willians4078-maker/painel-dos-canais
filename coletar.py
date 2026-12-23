@@ -9,6 +9,7 @@ import re
 import sys
 import time
 import urllib.request
+from xml.etree import ElementTree
 from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timedelta
 from pathlib import Path
@@ -71,9 +72,57 @@ def numero(texto):
     return round(valor * {"mil": 1_000, "mi": 1_000_000, None: 1}[achou.group(2)])
 
 
+def ler_item(item, listagem):
+    """Título e contagem que a própria lista do canal mostra (arredondada acima de mil)."""
+    video = re.search(r'"videoId": "([\w-]{11})"', json.dumps(item))
+    meta = item.get("overlayMetadata", {})
+    titulo = meta.get("primaryText", {}).get("content")
+    linha = json.dumps(meta.get("secondRow", meta.get("secondaryText", {})), ensure_ascii=False)
+    views = re.search(r'([\d.,]+(?:\s*mil|\s*mi)?)\s*visualizaç', linha.replace("\xa0", " "))
+    if video and titulo and views:
+        listagem[video.group(1)] = {"titulo": titulo, "views": numero(views.group(1))}
+
+
+def ler_feed(canal):
+    """Feed público dos 15 vídeos mais novos; responde mesmo onde a página do vídeo não abre."""
+    atomo = {"a": "http://www.w3.org/2005/Atom", "yt": "http://www.youtube.com/xml/schemas/2015",
+             "m": "http://search.yahoo.com/mrss/"}
+    try:
+        raiz = ElementTree.fromstring(baixar(
+            f"https://www.youtube.com/feeds/videos.xml?channel_id={canal['id']}"))
+        feed = {}
+        for item in raiz.findall("a:entry", atomo):
+            estatisticas = item.find("m:group/m:community/m:statistics", atomo)
+            curtidas = item.find("m:group/m:community/m:starRating", atomo)
+            feed[item.findtext("yt:videoId", namespaces=atomo)] = {
+                "titulo": item.findtext("a:title", namespaces=atomo),
+                "publicado": item.findtext("a:published", namespaces=atomo),
+                "views": int(estatisticas.get("views")),
+                "likes": int(curtidas.get("count")) if curtidas is not None else None,
+            }
+        return feed
+    except Exception as erro:
+        print(f"  aviso: feed de {canal['nome']} não lido ({type(erro).__name__}: {erro})")
+        return {}
+
+
+def montar_reserva(video_id, canal, anterior, feed, listagem):
+    """Vídeo montado pelo feed e pela lista, quando a página dele não abre."""
+    fontes = [f for f in (feed.get(video_id), listagem.get(video_id)) if f]
+    if not fontes:
+        return None
+    video = {"id": video_id, "canal": canal["id"], "likes": None, "publicado": None, **anterior}
+    for fonte in reversed(fontes):  # o feed vale mais que a lista
+        video.update({k: v for k, v in fonte.items() if k != "views" and v is not None
+                      and not (k == "publicado" and anterior.get("publicado"))})
+    # As fontes de reserva atrasam e arredondam: a contagem não volta para trás por causa delas.
+    video["views"] = max([anterior.get("views", 0)] + [f["views"] for f in fontes])
+    return video
+
+
 def ler_canal(canal):
     """Inscritos e ids dos vídeos públicos."""
-    inscritos, ids = None, set()
+    inscritos, ids, listagem = None, set(), {}
     for aba in ("shorts", "videos"):
         html = baixar(f"https://www.youtube.com/@{canal['arroba']}/{aba}")
         dados = objeto_js(html, "ytInitialData")
@@ -94,6 +143,8 @@ def ler_canal(canal):
                 video = no.get("videoId")
                 if isinstance(video, str) and len(video) == 11:
                     ids.add(video)
+                if "shortsLockupViewModel" in no:
+                    ler_item(no["shortsLockupViewModel"], listagem)
                 if "continuationCommand" in no and "token" in no["continuationCommand"]:
                     proxima = no["continuationCommand"]["token"]
             if not (proxima and chave_api and versao) or continuacoes >= 50:
@@ -104,10 +155,10 @@ def ler_canal(canal):
                 {"context": {"client": {"clientName": "WEB", "clientVersion": versao.group(1),
                                         "hl": "pt", "gl": "BR"}},
                  "continuation": proxima}))
-    return inscritos, ids
+    return inscritos, ids, listagem
 
 
-def ler_video(video_id, tentativas=3):
+def ler_video(video_id, tentativas=2):
     """Devolve (id, dados) ou (id, None) se a página não respondeu como esperado.
 
     O YouTube às vezes manda uma página sem a contagem; uma nova tentativa resolve.
@@ -189,29 +240,34 @@ def main():
     for canal in CANAIS:
         print(f"Lendo {canal['nome']}...")
         try:
-            inscritos, ids = ler_canal(canal)
+            inscritos, ids, listagem = ler_canal(canal)
         except Exception as erro:
             erros.append(f"{canal['nome']}: não consegui ler o canal ({erro}). "
                          "Os números mostrados são da última coleta que deu certo.")
             continue
+        feed = ler_feed(canal)
+        ids |= set(feed)
         conhecidos = {i for i, v in historico["videos"].items() if v["canal"] == canal["id"]}
         todos = sorted(i for i in ids | conhecidos
                        if precisa_reler(historico["videos"].get(i), agora))
         with ThreadPoolExecutor(max_workers=6) as fila:
             lidos = dict(fila.map(ler_video, todos))
 
+        nao_lidos = []
         for video_id, video in lidos.items():
+            anterior = historico["videos"].get(video_id, {})
             if video is None:
+                video = montar_reserva(video_id, canal, anterior, feed, listagem)
+            if video is None:
+                nao_lidos.append(video_id)
                 continue
             if video["canal"] != canal["id"]:
                 continue
-            anterior = historico["videos"].get(video_id, {})
             video["pontos"] = enxugar(anterior.get("pontos", []) + [[agora, video["views"]]],
                                       lambda p: p[0], agora)
             historico["videos"][video_id] = video
 
         do_canal = [v for v in historico["videos"].values() if v["canal"] == canal["id"]]
-        nao_lidos = [i for i, v in lidos.items() if v is None]
         if nao_lidos:
             erros.append(f"{canal['nome']}: {len(nao_lidos)} vídeo(s) não responderam nesta coleta.")
         if not do_canal and nao_lidos:
