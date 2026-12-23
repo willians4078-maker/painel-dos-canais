@@ -1,0 +1,48 @@
+name: Coletar números dos canais
+
+on:
+  schedule:
+    - cron: "13 * * * *"
+  workflow_dispatch:
+  push:
+    branches: [main]
+
+permissions:
+  contents: write
+
+concurrency:
+  group: coleta
+
+jobs:
+  coletar:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    env:
+      TZ: America/Sao_Paulo
+      PYTHONIOENCODING: utf-8
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Recuperar o histórico publicado
+        run: |
+          # Se o ramo existe e não der para ler, o passo falha: melhor que apagar o passado.
+          if [ -n "$(git ls-remote --heads origin gh-pages)" ]; then
+            git fetch --depth 1 origin gh-pages
+            git show FETCH_HEAD:historico.json > historico.json
+          fi
+
+      - name: Coletar
+        run: python3 coletar.py
+
+      - name: Publicar o painel
+        env:
+          TOKEN: ${{ github.token }}
+        run: |
+          mkdir site
+          cp index.html dados.js historico.json site/
+          touch site/.nojekyll
+          cd site
+          git init -q -b gh-pages
+          git add -A
+          git -c user.name=painel -c user.email=painel@users.noreply.github.com commit -qm "Coleta automática"
+          git push -qf "https://x-access-token:${TOKEN}@github.com/${GITHUB_REPOSITORY}.git" gh-pages
