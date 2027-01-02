@@ -1,0 +1,226 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex">
+<title>Painel dos canais</title>
+<style>
+:root{--fundo:#f4f4f1;--cartao:#fcfcfb;--tinta:#161615;--tinta2:#5c5b57;--linha:#e2e1dc;--c-conta:#2a78d6;--c-historias:#eb6834}
+@media (prefers-color-scheme:dark){:root{--fundo:#111110;--cartao:#1a1a19;--tinta:#f2f1ec;--tinta2:#a9a8a2;--linha:#30302d;--c-conta:#3987e5;--c-historias:#d95926}}
+*{box-sizing:border-box}
+body{margin:0;background:var(--fundo);color:var(--tinta);font:15px/1.45 "Segoe UI",system-ui,sans-serif}
+main{max-width:1080px;margin:0 auto;padding:24px 20px 48px}
+header{display:flex;flex-wrap:wrap;align-items:end;justify-content:space-between;gap:12px;margin-bottom:20px}
+h1{font-size:24px;margin:0} h2{font-size:17px;margin:32px 0 10px}
+.suave{color:var(--tinta2)}
+button,select{font:inherit;color:var(--tinta);background:var(--cartao);border:1px solid var(--linha);border-radius:6px;padding:6px 12px;cursor:pointer}
+button[aria-pressed=true]{background:var(--tinta);color:var(--cartao);border-color:var(--tinta)}
+a{color:inherit;text-underline-offset:3px}
+.grade{display:grid;gap:16px;grid-template-columns:repeat(auto-fit,minmax(min(340px,100%),1fr))}
+.cartao{background:var(--cartao);border:1px solid var(--linha);border-radius:8px;padding:16px 18px}
+.nome{display:flex;align-items:center;gap:8px;font-weight:600;font-size:17px}
+.ponto{width:10px;height:10px;border-radius:50%;flex:none}
+.links{display:flex;gap:14px;font-size:13px;margin-top:2px}
+.numeros{display:flex;flex-wrap:wrap;gap:28px;margin:14px 0 10px}
+.numeros b{display:block;font-size:30px;font-weight:600;line-height:1.15}
+.numeros span{font-size:13px;color:var(--tinta2)}
+.resumo{margin:0;color:var(--tinta2)}
+.aviso{border:1px solid var(--c-historias);border-radius:8px;padding:10px 14px;margin-bottom:16px}
+svg{display:block;width:100%;height:220px;overflow:visible}
+svg text{fill:var(--tinta2);font-size:11px}
+.legenda{display:flex;gap:16px;font-size:13px;margin-bottom:8px}
+.legenda span{display:flex;align-items:center;gap:6px}
+#dica{position:fixed;display:none;pointer-events:none;background:var(--tinta);color:var(--cartao);border-radius:6px;padding:6px 10px;font-size:13px;z-index:2}
+.rolagem{overflow-x:auto}
+table{border-collapse:collapse;width:100%;min-width:640px}
+th,td{text-align:left;padding:8px 10px;border-bottom:1px solid var(--linha);vertical-align:middle}
+th{font-size:12px;font-weight:600;color:var(--tinta2)}
+td.n,th.n{text-align:right;font-variant-numeric:tabular-nums;white-space:nowrap}
+.video{display:flex;gap:12px;align-items:center}
+.video img{width:45px;height:80px;object-fit:cover;border-radius:4px;background:var(--linha);flex:none}
+.video a{font-weight:600;text-decoration:none}
+.video a:hover{text-decoration:underline}
+details{margin-top:8px;font-size:13px}
+@media (max-width:640px){
+  main{padding:16px 12px 40px}
+  #filtro{display:flex;flex-wrap:wrap;gap:6px}
+  button,select{min-height:40px}
+  .numeros{gap:18px}
+  #videos{padding:4px 14px}
+  #videos table,#videos tbody,#videos tr,#videos td{display:block;min-width:0;width:auto}
+  #videos tr:first-child{display:none}
+  #videos tr{display:flex;flex-wrap:wrap;gap:4px 16px;padding:12px 0;border-bottom:1px solid var(--linha)}
+  #videos tr:last-child{border-bottom:0}
+  #videos td{border:0;padding:0;text-align:left;font-size:13px}
+  #videos td:first-child{flex:0 0 100%;font-size:15px;margin-bottom:4px}
+  #videos td[data-rotulo]::before{content:attr(data-rotulo) " ";color:var(--tinta2)}
+  #tabela-coletas table{min-width:0}
+  #tabela-coletas th,#tabela-coletas td{padding:6px 4px}
+}
+</style>
+</head>
+<body>
+<main>
+<header>
+  <div><h1>Painel dos canais</h1><div class="suave" id="quando"></div></div>
+  <div id="filtro" role="group" aria-label="Canal"></div>
+</header>
+<div id="avisos"></div>
+<div class="grade" id="canais"></div>
+<h2>Crescimento</h2>
+<div class="grade" id="graficos"></div>
+<details><summary>Ver os números de cada coleta</summary><div class="rolagem" id="tabela-coletas"></div></details>
+<h2>Vídeos</h2>
+<p><label>Ordenar por <select id="ordem">
+  <option value="recentes">mais recentes</option>
+  <option value="views">mais vistos</option>
+  <option value="ganho">quem mais cresceu</option>
+</select></label></p>
+<div class="rolagem cartao" id="videos"></div>
+<p class="suave">Números públicos do YouTube, que podem atrasar um pouco; acima de mil, podem vir arredondados. Retenção, tempo assistido e origem do público só aparecem no Studio, pelo link "Métricas" de cada vídeo.</p>
+</main>
+<div id="dica"></div>
+<script src="dados.js"></script>
+<script>
+const D = window.DADOS;
+const $ = s => document.querySelector(s);
+const esc = t => String(t).replace(/[&<>"]/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"}[c]));
+const n = v => v == null ? "–" : v.toLocaleString("pt-BR");
+const sinal = v => v == null ? "–" : (v > 0 ? "+" : "") + v.toLocaleString("pt-BR");
+const dia = iso => iso ? new Date(iso.length === 10 ? iso + "T12:00" : iso).toLocaleDateString("pt-BR", {day:"2-digit", month:"2-digit"}) : "–";
+const hora = iso => dia(iso) + " " + new Date(iso).toLocaleTimeString("pt-BR", {hour:"2-digit", minute:"2-digit"});
+let filtro = "todos";
+
+const visiveis = () => D.canais.filter(c => filtro === "todos" || c.chave === filtro);
+const serie = (canal, campo) => D.coletas
+  .filter(c => c.canais[canal] && c.canais[canal][campo] != null)
+  .map(c => ({t: +new Date(c.quando), v: c.canais[canal][campo], quando: c.quando}));
+const ganho = v => v.pontos.length > 1 ? v.pontos.at(-1)[1] - v.pontos[0][1] : null;
+
+function cartaoCanal(c) {
+  const atual = D.coletas.map(x => x.canais[c.chave]).filter(Boolean).at(-1);
+  const videos = D.videos.filter(v => v.canal === c.id);
+  const mudanca = campo => {
+    const s = serie(c.chave, campo);
+    return s.length > 1 ? `${sinal(s.at(-1).v - s[0].v)} desde ${dia(s[0].quando)}` : "primeira coleta";
+  };
+  let resumo = "Nenhum vídeo público ainda. Os agendados aparecem aqui depois que forem ao ar.";
+  if (videos.length) {
+    const top = videos.reduce((a, b) => b.views > a.views ? b : a);
+    const media = Math.round(videos.reduce((s, v) => s + v.views, 0) / videos.length);
+    const passaram = videos.filter(v => v.views >= 500).length;
+    resumo = `O mais visto é "${esc(top.titulo)}", com ${n(top.views)}. Média de ${n(media)} por vídeo. `
+      + (passaram ? `${passaram} ${passaram > 1 ? "passaram" : "passou"} de 500.` : "Nenhum passou de 500 ainda.");
+  }
+  return `<section class="cartao">
+    <div class="nome"><i class="ponto" style="background:var(--c-${c.chave})"></i>${esc(c.nome)}</div>
+    <div class="links suave">
+      <a href="https://www.youtube.com/@${c.arroba}" target="_blank" rel="noopener">Abrir canal</a>
+      <a href="https://studio.youtube.com/channel/${c.id}" target="_blank" rel="noopener">Abrir no Studio</a>
+    </div>
+    <div class="numeros">
+      <div><b>${n(atual?.views)}</b><span>visualizações<br>${mudanca("views")}</span></div>
+      <div><b>${n(atual?.inscritos)}</b><span>inscritos<br>${mudanca("inscritos")}</span></div>
+      <div><b>${n(atual?.videos)}</b><span>vídeos públicos</span></div>
+    </div>
+    <p class="resumo">${resumo}</p>
+  </section>`;
+}
+
+function grafico(campo, titulo) {
+  const series = visiveis().map(c => ({c, p: serie(c.chave, campo)})).filter(s => s.p.length);
+  const todos = series.flatMap(s => s.p);
+  const caixa = document.createElement("section");
+  caixa.className = "cartao";
+  caixa.innerHTML = `<b>${titulo}</b><div class="legenda">${series.map(s =>
+    `<span><i class="ponto" style="background:var(--c-${s.c.chave})"></i>${esc(s.c.nome)}</span>`).join("")}</div>`;
+  if (!todos.length) { caixa.innerHTML += `<p class="suave">Sem dados ainda.</p>`; return caixa; }
+  const L = 460, A = 220, esq = 44, dir = 10, topo = 10, base = 24;
+  const t0 = Math.min(...todos.map(p => p.t)), t1 = Math.max(...todos.map(p => p.t));
+  const max = Math.max(4, ...todos.map(p => p.v));
+  const passo = 10 ** Math.floor(Math.log10(max / 4));
+  const salto = [1, 2, 5, 10].map(m => m * passo).find(s => s * 4 >= max);
+  const x = t => t1 === t0 ? (esq + L - dir) / 2 : esq + (t - t0) / (t1 - t0) * (L - esq - dir);
+  const y = v => A - base - v / (salto * 4) * (A - base - topo);
+  let svg = "";
+  for (let i = 0; i <= 4; i++)
+    svg += `<line x1="${esq}" x2="${L-dir}" y1="${y(salto*i)}" y2="${y(salto*i)}" stroke="var(--linha)"/>
+            <text x="${esq-8}" y="${y(salto*i)+4}" text-anchor="end">${n(salto*i)}</text>`;
+  const primeiro = todos.find(p => p.t === t0), ultimo = todos.find(p => p.t === t1);
+  svg += t1 === t0 ? `<text x="${x(t0)}" y="${A-6}" text-anchor="middle">${hora(primeiro.quando)}</text>`
+    : `<text x="${esq}" y="${A-6}">${hora(primeiro.quando)}</text><text x="${L-dir}" y="${A-6}" text-anchor="end">${hora(ultimo.quando)}</text>`;
+  for (const s of series) {
+    const cor = `var(--c-${s.c.chave})`;
+    svg += `<polyline fill="none" stroke="${cor}" stroke-width="2" points="${s.p.map(p => x(p.t)+","+y(p.v)).join(" ")}"/>`;
+    for (const p of s.p)
+      svg += `<circle cx="${x(p.t)}" cy="${y(p.v)}" r="${s.p.length > 30 && p !== s.p.at(-1) ? 0 : 4}" fill="${cor}" stroke="var(--cartao)" stroke-width="2"/>
+              <circle cx="${x(p.t)}" cy="${y(p.v)}" r="11" fill="transparent" data-dica="${esc(s.c.nome)}: ${n(p.v)} em ${hora(p.quando)}"/>`;
+  }
+  caixa.innerHTML += `<svg viewBox="0 0 ${L} ${A}" role="img" aria-label="${titulo}">${svg}</svg>`
+    + (t1 === t0 ? `<div class="suave">A linha aparece a partir da segunda coleta.</div>` : "");
+  return caixa;
+}
+
+function desenhar() {
+  $("#canais").innerHTML = visiveis().map(cartaoCanal).join("");
+  $("#graficos").replaceChildren(grafico("views", "Visualizações"), grafico("inscritos", "Inscritos"));
+  $("#tabela-coletas").innerHTML = `<table><tr><th>Coleta</th><th>Canal</th><th class="n">Visualizações</th><th class="n">Inscritos</th></tr>${
+    [...D.coletas].reverse().flatMap(c => visiveis().filter(k => c.canais[k.chave]).map(k =>
+      `<tr><td>${hora(c.quando)}</td><td>${esc(k.nome)}</td><td class="n">${n(c.canais[k.chave].views)}</td><td class="n">${n(c.canais[k.chave].inscritos)}</td></tr>`)).join("")}</table>`;
+
+  const ids = new Map(visiveis().map(c => [c.id, c]));
+  const ordem = $("#ordem").value;
+  const lista = D.videos.filter(v => ids.has(v.canal)).sort((a, b) =>
+    ordem === "views" ? b.views - a.views
+    : ordem === "ganho" ? (ganho(b) ?? -1) - (ganho(a) ?? -1)
+    : String(b.publicado).localeCompare(String(a.publicado)));
+  $("#videos").innerHTML = lista.length ? `<table>
+    <tr><th>Vídeo</th><th>No ar em</th><th class="n">Visualizações</th><th class="n">Cresceu</th><th class="n">Curtidas</th><th></th></tr>${
+    lista.map(v => { const c = ids.get(v.canal); return `<tr>
+      <td><div class="video">
+        <img src="https://i.ytimg.com/vi/${v.id}/hqdefault.jpg" alt="" loading="lazy">
+        <div><a href="https://www.youtube.com/watch?v=${v.id}" target="_blank" rel="noopener">${esc(v.titulo)}</a>
+          <div class="suave" style="display:flex;align-items:center;gap:6px;font-size:13px"><i class="ponto" style="background:var(--c-${c.chave})"></i>${esc(c.nome)}</div></div>
+      </div></td>
+      <td data-rotulo="No ar em">${dia(v.publicado)}</td>
+      <td class="n" data-rotulo="Visualizações">${n(v.views)}</td>
+      <td class="n" data-rotulo="Cresceu" title="${v.pontos.length > 1 ? "desde " + hora(v.pontos[0][0]) : "primeira coleta"}">${sinal(ganho(v))}</td>
+      <td class="n" data-rotulo="Curtidas">${n(v.likes)}</td>
+      <td><a href="https://studio.youtube.com/video/${v.id}/analytics" target="_blank" rel="noopener">Métricas</a></td>
+    </tr>`; }).join("")}</table>` : `<p class="suave">Nenhum vídeo público ainda.</p>`;
+}
+
+if (!D) {
+  $("#avisos").innerHTML = `<div class="aviso">Ainda não há dados. Volte em alguns minutos.</div>`;
+} else {
+  $("#quando").textContent = "Atualizado em " + hora(D.atualizado);
+  $("#avisos").innerHTML = D.erros.map(e => `<div class="aviso">${esc(e)}</div>`).join("");
+  $("#filtro").innerHTML = [{chave:"todos", nome:"Os dois"}, ...D.canais].map(c =>
+    `<button data-canal="${c.chave}" aria-pressed="${c.chave === filtro}">${esc(c.nome)}</button>`).join(" ");
+  $("#filtro").onclick = e => {
+    const b = e.target.closest("button");
+    if (!b) return;
+    filtro = b.dataset.canal;
+    for (const x of $("#filtro").children) x.setAttribute("aria-pressed", x === b);
+    desenhar();
+  };
+  $("#ordem").onchange = desenhar;
+  document.addEventListener("mousemove", e => {
+    const alvo = e.target.closest?.("[data-dica]"), d = $("#dica");
+    d.style.display = alvo ? "block" : "none";
+    if (!alvo) return;
+    d.textContent = alvo.dataset.dica;
+    d.style.left = Math.min(e.clientX + 12, innerWidth - d.offsetWidth - 8) + "px";
+    d.style.top = e.clientY - 36 + "px";
+  });
+  desenhar();
+}
+// Voltar à aba depois de um tempo busca os números novos.
+const aberto = Date.now();
+document.addEventListener("visibilitychange", () => {
+  if (!document.hidden && location.protocol !== "file:" && Date.now() - aberto > 600000) location.reload();
+});
+</script>
+</body>
+</html>
